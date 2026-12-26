@@ -8,6 +8,7 @@ from data import ROOT
 EXPERIMENTS = {
     "pre_norm": ("model_refined", "0.0003"),
     "post_norm_lr6": ("model", "0.0006"),
+    "pre_norm_lr6": ("model_refined", "0.0006"),
 }
 
 
