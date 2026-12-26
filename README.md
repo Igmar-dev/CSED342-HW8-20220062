@@ -12,15 +12,17 @@ Implement a small GPT language model based on a decoder-only Transformer. Proble
 
 ## Results
 
-Complete this table after training the baseline model (Problem 2). Include the same table in your report.
+The baseline reached its lowest validation loss at step 5,000. Both scores below use the checkpoint from that step.
 
 | Model | Validation PPL ↓ | Test PPL ↓ | Parameters |
 | :--- | ---: | ---: | ---: |
-| Baseline (Problem 2) | [TODO] | [TODO] | [TODO] |
+| Baseline (Problem 2) | 8.1726 | 8.0198 | 4,902,400 |
 
-**Report:** [Final report PDF](report/final_report.pdf) (create the `report/` directory yourself).
+**Report:** [Final report PDF](report/final_report.pdf)
 
-**Best checkpoint:** [best.pt](runs/baseline/best.pt)
+**Baseline checkpoint:** [best.pt](runs/baseline/best.pt)
+
+See the [Problem 3 results](#validation-results) for the comparison of normalization and learning rate.
 
 ### PPL (Perplexity)
 
@@ -50,11 +52,11 @@ Problem 3 is optional and assessed qualitatively for up to 20 additional points,
 
 ## 1. Setup
 
-Open the [course repository](https://github.com/CSED342-Postech/HW8), click **Use this template**, and create your own public repository named `CSED342-HW8-STUDENT_ID`. Replace `STUDENT_ID` with your student ID and `YOUR_USERNAME` with your GitHub username in the following commands:
+Clone this implementation of the [course template](https://github.com/CSED342-Postech/HW8).
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/CSED342-HW8-STUDENT_ID.git
-cd CSED342-HW8-STUDENT_ID
+git clone https://github.com/Igmar-dev/CSED342-HW8-20220062.git
+cd CSED342-HW8-20220062
 ```
 
 Run the remaining commands from your repository root. The prepared TinyStories files and tokenizer are supplied in `data/tinystories_bpe/`. No separate download or preprocessing is needed. Do not change the data or tokenizer.
@@ -105,38 +107,63 @@ Tests may fail before all the related TODOs are implemented. Commit your impleme
 
 ## 3. Train, evaluate, and generate (Problem 2 Part B)
 
+All four runs used Python 3.12, PyTorch 2.15.0 and Apple MPS. Each model trained for 5,000 steps with a batch size of 16, a context length of 128 and seed 2026. The training script evaluated validation loss every 100 steps and saved the lowest-loss checkpoint as `best.pt`. The test split was used only for the baseline.
+
+### Evaluate the saved baseline
+
+If `runs/baseline/best.pt` is available, these commands reproduce the two baseline scores and generate a sample without retraining.
+
 ```bash
-python train.py --out runs/baseline --device auto
 python evaluate.py --checkpoint runs/baseline/best.pt --split val
 python evaluate.py --checkpoint runs/baseline/best.pt --split test
 python sample.py --checkpoint runs/baseline/best.pt --prompt "Once upon a time"
 ```
 
-`--device auto` selects an available CUDA, or CPU device. Use `--device cuda:0` for a specific GPU. Default training uses batch size 16, 5,000 steps, and the provided model and training settings.
+### Train the baseline from scratch
 
-Training saves `best.pt`, `last.pt`, and `summary.json` in the output directory. The best checkpoint is selected using the validation loss. Evaluation saves `val_metrics.json` or `test_metrics.json` next to the checkpoint. The sample command prints generated text. Record your full-run results in the table above and include a generated example and a short discussion in your report. Use the provided settings for Problem 2. A separate experiment log is not required.
+The original training command was `python train.py --out runs/baseline --device auto`. Training requires a new or empty output directory, so the commands below use `runs/baseline_repro/` to preserve the saved model.
+
+```bash
+python train.py --out runs/baseline_repro --device auto
+python evaluate.py --checkpoint runs/baseline_repro/best.pt --split val
+python evaluate.py --checkpoint runs/baseline_repro/best.pt --split test
+python sample.py --checkpoint runs/baseline_repro/best.pt --prompt "Once upon a time"
+```
+
+`--device auto` selects CUDA, Apple MPS or CPU, in that order. Scores and generated text can vary across devices. Evaluation writes `val_metrics.json` or `test_metrics.json` next to the checkpoint. A separate experiment log is not required.
 
 ## 4. Further improvements (Problem 3 — optional, up to 20 points)
 
-Explore ways to improve model performance. You may try different model architectures or training methods, including ideas from the lecture (e.g., activation functions, positional encoding, attention heads, learning rate, or dropout). You may focus on one idea or try several; there is no required method or minimum number of experiments. Problems 1 and 2 alone are worth 100 points.
+### Validation results
 
-For Problem 3, use `model_refined.py` to implement your improved model and `model_refined_config.py` to change model settings. You may reuse, modify, or replace your implementations from `model.py` and add new functions or classes. Use `GPTConfig` from `model_refined_config.py`. For training changes, use a custom training configuration (`--config`) or command-line arguments such as `--lr`.
+The four runs isolate the effects of LayerNorm placement and peak learning rate. They use the same TinyStories splits, BPE-512 tokenizer, AdamW optimizer, 50-step warmup and cosine decay schedule. Each run reached its lowest validation loss at step 5,000.
 
-Keep your completed Problem 2 implementation in `model.py` unchanged so that you can compare it with your improved model.
+| Run | Normalization | Peak learning rate | Validation PPL ↓ | Parameters | PPL reduction vs. baseline |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| Baseline (Problem 2) | Post-Norm | 0.0003 | 8.1726 | 4,902,400 | — |
+| 3A | Pre-Norm | 0.0003 | 6.8652 | 4,902,912 | 16.00% |
+| 3B | Post-Norm | 0.0006 | 6.2308 | 4,902,400 | 23.76% |
+| 3C | Pre-Norm | 0.0006 | **5.9529** | 4,902,912 | **27.16%** |
+
+3A moves LayerNorm before attention and the feed-forward network and adds a final LayerNorm before the output projection. This adds 512 parameters. 3B doubles the peak learning rate while keeping the baseline architecture. 3C combines both changes. At the higher learning rate, Pre-Norm reduced validation PPL by a further 4.46% relative to 3B. These comparisons use one seed.
+
+### Reproduce the experiments
+
+Each command independently trains one model and evaluates its best checkpoint on the validation split. The script saves each run in `runs/<experiment>/`. Each output directory must be new or empty.
 
 ```bash
-python train.py --module model_refined --out runs/refinement --device auto
-python evaluate.py --module model_refined --checkpoint runs/refinement/best.pt --split val
+python run_experiment.py pre_norm       # 3A
+python run_experiment.py post_norm_lr6  # 3B
+python run_experiment.py pre_norm_lr6   # 3C
 ```
 
-Keep the optional model within 5M parameters and use the same dataset and evaluation procedure, including the fixed BPE tokenizer with vocabulary size 512 and context length 128. If you attempt Problem 3, briefly explain each method you tried, why you chose it, and what the results show. Compare measured validation PPL and parameter counts with the baseline model (Problem 2), and cite any resources used. Optional results do not replace the required result table.
+To evaluate existing checkpoints without retraining, run the following commands.
 
-| Method / change (optional) | Validation PPL ↓ | Parameters |
-| :--- | ---: | ---: |
-| Baseline (Problem 2) | [TODO] | [TODO] |
-| Your experiment | [TODO] | [TODO] |
-
-Add rows as needed if you attempt this problem; otherwise, you may omit this table. Make a separate, meaningful commit for each improvement or experiment, and push your changes to GitHub as you work.
+```bash
+python evaluate.py --checkpoint runs/pre_norm/best.pt --split val
+python evaluate.py --checkpoint runs/post_norm_lr6/best.pt --split val
+python evaluate.py --checkpoint runs/pre_norm_lr6/best.pt --split val
+```
 
 **Evaluation:** Up to 20 additional points will be awarded based on a qualitative assessment of your work, considering the improvement in validation PPL, the variety and depth of the methods attempted, the quality of implementation, and the explanation and analysis of results. A lower PPL alone does not guarantee full credit. Meaningful attempts that do not improve PPL will also be considered.
 
